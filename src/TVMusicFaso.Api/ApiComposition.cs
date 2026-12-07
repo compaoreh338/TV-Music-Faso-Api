@@ -30,7 +30,7 @@ public sealed class ApiComposition
         LibraryRoot = configuration["Playout:LibraryRoot"];
         var playoutRoot = configuration["Playout:PlayoutRoot"];
         Export = new PlaylistExportService(new PlayoutPathMapper(LibraryRoot, playoutRoot));
-        Backup = new BackupService();
+        Backup = new BackupService(connection);
         IngestStore = new PostgresIngestStore(connection);
         Ingest = new IngestService(IngestStore, Clips, Audit, Languages);
     }
