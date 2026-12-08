@@ -191,6 +191,12 @@ public sealed class MonitoredSource
 
     public DateTimeOffset? NextCheckAt { get; set; }
 
+    /// <summary>
+    /// Vrai après « Interroger maintenant » : au prochain passage, les clips ignorés ou supprimés
+    /// encore présents dans le flux sont remis dans les arrivées (les autres étapes ne bougent pas).
+    /// </summary>
+    public bool ReviveClosedOnNextCheck { get; set; }
+
     public string LastError { get; set; } = string.Empty;
 
     public int ConsecutiveFailures { get; set; }

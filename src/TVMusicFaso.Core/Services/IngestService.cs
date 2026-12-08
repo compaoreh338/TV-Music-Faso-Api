@@ -128,6 +128,7 @@ public sealed class IngestService
         }
 
         source.NextCheckAt = _clock();
+        source.ReviveClosedOnNextCheck = true;
         _store.SaveSource(source);
         return source;
     }

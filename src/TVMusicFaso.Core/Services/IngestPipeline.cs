@@ -10,9 +10,16 @@ namespace TVMusicFaso.Core.Services;
 /// </summary>
 public sealed partial class IngestPipeline
 {
-    public const string OriginalsFolder = "Originaux";
-    public const string BroadcastFolder = "Diffusion";
-    public const string DepositsFolder = "Depots";
+    /// <summary>Dossier unique des arrivées prêtes / en cours sous la médiathèque.</summary>
+    public const string AntennaFolder = "POUR ANTENNE";
+
+    /// <summary>Téléchargements YouTube et versions converties (plus de dossiers Originaux / Diffusion).</summary>
+    public const string OriginalsFolder = @"POUR ANTENNE\Telecharges";
+
+    /// <summary>Même dossier que les originaux : un seul emplacement, sans doublon de structure.</summary>
+    public const string BroadcastFolder = @"POUR ANTENNE\Telecharges";
+
+    public const string DepositsFolder = @"POUR ANTENNE\Depots";
 
     private const int SourcesPerCycle = 10;
 
@@ -370,8 +377,22 @@ public sealed partial class IngestPipeline
             channelTitle = feed.ChannelTitle;
             foreach (var video in feed.Videos.OrderBy(video => video.PublishedAt ?? now))
             {
-                if (_store.FindByExternalId(video.VideoId) is not null)
+                var existing = _store.FindByExternalId(video.VideoId);
+                if (existing is not null)
                 {
+                    // Relance manuelle : les ignorés / supprimés encore dans le flux reviennent ; le reste est inchangé.
+                    if (source.ReviveClosedOnNextCheck
+                        && existing.Stage is IngestStage.Ignored or IngestStage.Removed)
+                    {
+                        RefreshFromFeed(existing, source, video);
+                        existing.StageNote = string.Empty;
+                        Admit(existing, source, settings, library);
+                        existing.UpdatedAt = now;
+                        existing.UpdatedBy = "Serveur";
+                        _store.UpdateItem(existing);
+                        added++;
+                    }
+
                     continue;
                 }
 
@@ -442,6 +463,7 @@ public sealed partial class IngestPipeline
             fresh.LastError = string.Empty;
             fresh.ConsecutiveFailures = 0;
             fresh.DetectedCount += added;
+            fresh.ReviveClosedOnNextCheck = false;
             if (string.IsNullOrWhiteSpace(fresh.Name) && channelTitle.Length > 0)
             {
                 fresh.Name = channelTitle;
@@ -457,6 +479,19 @@ public sealed partial class IngestPipeline
 
         _store.SaveSource(fresh);
         return added;
+    }
+
+    /// <summary>Met à jour titre, vues et rattachement source d'après le flux (reprise d'un clip déjà connu).</summary>
+    private static void RefreshFromFeed(IngestItem item, MonitoredSource source, FeedVideo video)
+    {
+        item.SourceId = source.Id;
+        item.SourceName = source.Name;
+        item.Platform = source.Platform;
+        item.Url = video.Url;
+        item.PlatformTitle = video.Title;
+        item.ChannelTitle = video.ChannelTitle;
+        item.PublishedAt = video.PublishedAt;
+        item.Views = video.Views;
     }
 
     private async Task CheckAsync(IngestItem item, ITechnicalInspector inspector, IngestSettings settings, string root, CancellationToken cancellationToken)
