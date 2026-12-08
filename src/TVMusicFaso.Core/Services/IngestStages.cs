@@ -12,7 +12,10 @@ public enum IngestFilter
     NeedsAction = 4,
     Sent = 5,
     Ignored = 6,
-    All = 7
+    All = 7,
+
+    /// <summary>Clips retirés des arrivées : encore connus, reprises possibles.</summary>
+    Removed = 8
 }
 
 /// <summary>Groupes d'étapes, libellés et compteurs partagés par le serveur et les postes.</summary>
@@ -24,11 +27,11 @@ public static class IngestStages
     public static readonly IReadOnlyList<IngestStage> NeedsAction =
         [IngestStage.TechnicalRejected, IngestStage.FileRequested];
 
-    /// <summary>Toutes les étapes visibles : les clips supprimés n'apparaissent dans aucun filtre.</summary>
+    /// <summary>Toutes les étapes sauf « Supprimé » (filtre « Tous »).</summary>
     public static readonly IReadOnlyList<IngestStage> Visible =
         Enum.GetValues<IngestStage>().Where(stage => stage != IngestStage.Removed).ToArray();
 
-    /// <summary>Étapes d'un filtre (jamais les clips supprimés).</summary>
+    /// <summary>Étapes d'un filtre.</summary>
     public static IReadOnlyCollection<IngestStage> For(IngestFilter filter) => filter switch
     {
         IngestFilter.ToHandle => [IngestStage.Detected, IngestStage.Ready, .. NeedsAction],
@@ -38,6 +41,7 @@ public static class IngestStages
         IngestFilter.NeedsAction => NeedsAction.ToArray(),
         IngestFilter.Sent => [IngestStage.SentToValidation],
         IngestFilter.Ignored => [IngestStage.Ignored],
+        IngestFilter.Removed => [IngestStage.Removed],
         _ => Visible.ToArray()
     };
 
@@ -50,6 +54,7 @@ public static class IngestStages
         IngestFilter.NeedsAction => "Bloqués (fichier, contrôle)",
         IngestFilter.Sent => "Envoyés à la signature",
         IngestFilter.Ignored => "Ignorés",
+        IngestFilter.Removed => "Supprimés",
         _ => "Tous"
     };
 

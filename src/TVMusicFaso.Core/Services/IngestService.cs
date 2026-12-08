@@ -268,9 +268,9 @@ public sealed class IngestService
     {
         RequireSubmit(actor);
         var item = Item(id);
-        if (item.Stage != IngestStage.Ignored)
+        if (item.Stage is not (IngestStage.Ignored or IngestStage.Removed))
         {
-            throw new InvalidOperationException("Seul un clip ignoré peut être repris.");
+            throw new InvalidOperationException("Seul un clip ignoré ou supprimé peut être repris.");
         }
 
         item.Stage = string.IsNullOrWhiteSpace(item.BroadcastFilePath)
