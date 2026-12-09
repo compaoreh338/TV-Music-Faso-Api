@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace TVMusicFaso.Core.Services;
 
 public static class ClipMediaPath
@@ -10,23 +12,26 @@ public static class ClipMediaPath
         }
 
         var trimmed = filePath.Trim();
-        if (File.Exists(trimmed))
+        foreach (var candidate in AbsoluteCandidates(trimmed))
         {
-            return Path.GetFullPath(trimmed);
-        }
-
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
-            && uri.IsFile
-            && File.Exists(uri.LocalPath))
-        {
-            return uri.LocalPath;
-        }
-
-        foreach (var alias in AliasCandidates(trimmed))
-        {
-            if (File.Exists(alias))
+            if (File.Exists(candidate))
             {
-                return Path.GetFullPath(alias);
+                return Path.GetFullPath(candidate);
+            }
+
+            if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
+                && uri.IsFile
+                && File.Exists(uri.LocalPath))
+            {
+                return uri.LocalPath;
+            }
+
+            foreach (var alias in AliasCandidates(candidate))
+            {
+                if (File.Exists(alias))
+                {
+                    return Path.GetFullPath(alias);
+                }
             }
         }
 
@@ -36,16 +41,139 @@ public static class ClipMediaPath
         }
 
         var root = libraryRoot.Trim();
-        foreach (var relative in RelativeCandidates(trimmed))
+        foreach (var candidate in AbsoluteCandidates(trimmed))
         {
-            var combined = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
-            if (File.Exists(combined))
+            foreach (var relative in RelativeCandidates(candidate))
             {
-                return Path.GetFullPath(combined);
+                var combined = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(combined))
+                {
+                    return Path.GetFullPath(combined);
+                }
+            }
+
+            var byName = FindByFileName(Path.GetFileName(candidate), root);
+            if (byName is not null)
+            {
+                return byName;
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Variantes du chemin enregistré : tel quel, UTF-8 mal relu (succÃ¨s → succès),
+    /// et anciens dossiers Originaux / Diffusion / Signés déplacés sous POUR ANTENNE.
+    /// </summary>
+    internal static IEnumerable<string> AbsoluteCandidates(string path)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in new[] { path, TryRepairUtf8Mojibake(path), RelocateAntennaFolders(path), RelocateAntennaFolders(TryRepairUtf8Mojibake(path) ?? path) })
+        {
+            if (!string.IsNullOrWhiteSpace(value) && seen.Add(value))
+            {
+                yield return value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Texte UTF-8 relu comme Windows-1252 (ex. « succÃ¨s » → « succès »).
+    /// Renvoie null si la réparation ne change rien ou produit des caractères de remplacement.
+    /// </summary>
+    internal static string? TryRepairUtf8Mojibake(string value)
+    {
+        if (string.IsNullOrEmpty(value) || (value.IndexOf('Ã') < 0 && value.IndexOf('Â') < 0))
+        {
+            return null;
+        }
+
+        try
+        {
+            // Latin1 (ISO-8859-1) est toujours disponible ; pour les accents UTF-8 mal lus
+            // (Ã¨, Ã©, …) le mapping 0xA0–0xFF est le même que Windows-1252.
+            var repaired = Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(value));
+            return repaired != value && !repaired.Contains('\uFFFD', StringComparison.Ordinal) ? repaired : null;
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
+        catch (EncoderFallbackException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Anciens dossiers d'arrivée → POUR ANTENNE (fichiers déplacés, chemins encore en base).</summary>
+    internal static string RelocateAntennaFolders(string path)
+    {
+        var normalized = path.Replace('/', '\\');
+        return normalized
+            .Replace(@"\Diffusion\Signés\", @"\POUR ANTENNE\Signes\", StringComparison.OrdinalIgnoreCase)
+            .Replace(@"\Diffusion\Signes\", @"\POUR ANTENNE\Signes\", StringComparison.OrdinalIgnoreCase)
+            .Replace(@"\Telecharges\Signés\", @"\POUR ANTENNE\Signes\", StringComparison.OrdinalIgnoreCase)
+            .Replace(@"\Telecharges\Signes\", @"\POUR ANTENNE\Signes\", StringComparison.OrdinalIgnoreCase)
+            .Replace(@"\Originaux\", @"\POUR ANTENNE\Telecharges\", StringComparison.OrdinalIgnoreCase)
+            .Replace(@"\Diffusion\", @"\POUR ANTENNE\Telecharges\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Cherche le fichier par son nom sous la médiathèque (POUR ANTENNE d'abord, puis CLIPS BON NEW).
+    /// </summary>
+    internal static string? FindByFileName(string? fileName, string libraryRoot)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains(Path.DirectorySeparatorChar) || fileName.Contains('/'))
+        {
+            return null;
+        }
+
+        var root = libraryRoot.Trim();
+        foreach (var folder in PreferredSearchFolders(root))
+        {
+            if (!Directory.Exists(folder))
+            {
+                continue;
+            }
+
+            var direct = Path.Combine(folder, fileName);
+            if (File.Exists(direct))
+            {
+                return Path.GetFullPath(direct);
+            }
+        }
+
+        foreach (var folder in PreferredSearchFolders(root))
+        {
+            if (!Directory.Exists(folder))
+            {
+                continue;
+            }
+
+            try
+            {
+                var match = Directory.EnumerateFiles(folder, fileName, SearchOption.AllDirectories).FirstOrDefault();
+                if (match is not null)
+                {
+                    return Path.GetFullPath(match);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> PreferredSearchFolders(string libraryRoot)
+    {
+        yield return Path.Combine(libraryRoot, "CLIPS BON NEW", "POUR ANTENNE", "Telecharges");
+        yield return Path.Combine(libraryRoot, "CLIPS BON NEW", "POUR ANTENNE", "Signes");
+        yield return Path.Combine(libraryRoot, "CLIPS BON NEW", "POUR ANTENNE");
+        yield return Path.Combine(libraryRoot, "CLIPS BON NEW");
+        yield return libraryRoot;
     }
 
     /// <summary>
